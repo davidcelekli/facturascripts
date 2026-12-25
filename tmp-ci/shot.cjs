@@ -10,6 +10,8 @@ const { chromium } = require('playwright-core');
   await p.waitForTimeout(3000);
   for (const c of codes) {
     await p.goto('http://localhost:8000/EditCliente?code=' + c);
+    await p.waitForTimeout(1500);
+    await p.reload();
     await p.waitForTimeout(2500);
     console.log(p.url(), await p.title());
     await p.screenshot({ path: `${out}-${c}.png`, fullPage: true });
