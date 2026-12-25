@@ -1,0 +1,88 @@
+name: tmp risk
+on:
+  push:
+    branches: ['tmp/risk-currency']
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [mysql]
+        variant: [base, fixed, negrate, byrate, eurocompany, receipts, multiply, orders, notes, invoices, noround, roundeach, totaleuros]
+        include:
+          - {db: postgresql, variant: base}
+          - {db: postgresql, variant: fixed}
+    name: ${{ matrix.variant }} ${{ matrix.db }}
+    steps:
+      - uses: actions/checkout@v5
+        with: {fetch-depth: 0}
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: bcmath, curl, gd, mysqli, pgsql, soap, zip, fileinfo, openssl, simplexml, mbstring, intl
+          tools: composer:v2
+      - run: composer install --prefer-dist --no-progress -q
+      - name: database
+        run: |
+          if [ "${{ matrix.db }}" = mysql ]; then
+            docker run -d --name db -e MYSQL_ROOT_PASSWORD=root -e MYSQL_DATABASE=facturascripts_test -p 3306:3306 mysql:8.1
+            for i in $(seq 60); do mysql -h127.0.0.1 -uroot -proot -e 'SELECT 1' facturascripts_test >/dev/null 2>&1 && break; sleep 2; done
+            T=mysql P=3306
+          else
+            docker run -d --name db -e POSTGRES_PASSWORD=root -e POSTGRES_USER=root -e POSTGRES_DB=facturascripts_test -p 5432:5432 postgres:13
+            for i in $(seq 60); do PGPASSWORD=root psql -h127.0.0.1 -Uroot -c 'SELECT 1' facturascripts_test >/dev/null 2>&1 && break; sleep 2; done
+            T=postgresql P=5432
+          fi
+          cat > config.php <<EOF
+          <?php
+          define('FS_COOKIES_EXPIRE', 31536000);
+          define('FS_ROUTE', '');
+          define('FS_DB_TYPE', '$T');
+          define('FS_DB_HOST', '127.0.0.1');
+          define('FS_DB_PORT', $P);
+          define('FS_DB_NAME', 'facturascripts_test');
+          define('FS_DB_USER', 'root');
+          define('FS_DB_PASS', 'root');
+          define('FS_DB_FOREIGN_KEYS', true);
+          define('FS_DB_TYPE_CHECK', true);
+          define('FS_MYSQL_CHARSET', 'utf8mb4');
+          define('FS_MYSQL_COLLATE', 'utf8mb4_unicode_520_ci');
+          define('FS_LANG', 'es_ES');
+          define('FS_TIMEZONE', 'Europe/Madrid');
+          define('FS_HIDDEN_PLUGINS', '');
+          define('FS_DEBUG', false);
+          define('FS_DISABLE_ADD_PLUGINS', false);
+          define('FS_DISABLE_RM_PLUGINS', false);
+          EOF
+      - name: variant
+        run: |
+          V=${{ matrix.variant }}
+          if [ $V = base ]; then git checkout -q 914ca23f3334a2547683b74d88e43ac13318fbc0 -- Core; git diff --stat 914ca23f3334a2547683b74d88e43ac13318fbc0 -- Core; elif [ $V != fixed ]; then python3 -I tmp-ci/fault.py $V; fi
+          sed -e 's/stopOnError="true"/stopOnError="false"/' -e 's/stopOnFailure="true"/stopOnFailure="false"/' phpunit.xml > phpunit-all.xml
+      - name: tests
+        run: vendor/bin/phpunit -c phpunit-all.xml --testdox --filter 'CustomerRisk' Test/Core/Model/ReciboClienteTest.php
+      - name: probe
+        if: always() && (matrix.variant == 'base' || matrix.variant == 'fixed')
+        run: |
+          cp tmp-ci/RiskProbeTest.php Test/Core/Model/
+          vendor/bin/phpunit -c phpunit-all.xml Test/Core/Model/RiskProbeTest.php 2>&1 | tee probe.log
+          rm Test/Core/Model/RiskProbeTest.php
+      - name: checks
+        if: always() && (matrix.variant == 'base' || matrix.variant == 'fixed') && matrix.db == 'mysql'
+        run: |
+          vendor/bin/phpcs Core/Lib/CustomerRiskTools.php Test/Core/Model/ReciboClienteTest.php && echo PHPCS_TOUCHED_OK
+          vendor/bin/phpcs -q --report=summary | tail -15 || true
+          vendor/bin/phpstan analyse Core --no-progress --memory-limit=2G || true
+      - name: pictures
+        if: always() && (matrix.variant == 'base' || matrix.variant == 'fixed') && matrix.db == 'mysql'
+        run: |
+          npm install --no-audit --no-fund --silent || true
+          mkdir -p /tmp/s && cp tmp-ci/shot.cjs /tmp/s && (cd /tmp/s && npm init -y >/dev/null && npm i --silent playwright-core)
+          (php -S localhost:8000 index.php > server.log 2>&1 &)
+          sleep 3
+          CODES=$(grep -o 'code=[0-9]*' probe.log | cut -d= -f2)
+          node /tmp/s/shot.cjs /tmp/s/${{ matrix.variant }} $CODES || (tail -20 server.log; exit 1)
+      - uses: actions/upload-artifact@v4
+        if: always() && (matrix.variant == 'base' || matrix.variant == 'fixed') && matrix.db == 'mysql'
+        with: {name: "shots-${{ matrix.variant }}", path: "/tmp/s/*.png"}
