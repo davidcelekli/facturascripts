@@ -9,7 +9,7 @@ jobs:
       fail-fast: false
       matrix:
         db: [mysql]
-        variant: [base, fixed, negrate, byrate, eurocompany, receipts, multiply, orders, notes, invoices, noround, roundeach, totaleuros]
+        variant: [base, fixed]
         include:
           - {db: postgresql, variant: base}
           - {db: postgresql, variant: fixed}
@@ -60,6 +60,9 @@ jobs:
           V=${{ matrix.variant }}
           if [ $V = base ]; then git checkout -q 914ca23f3334a2547683b74d88e43ac13318fbc0 -- Core; git diff --stat 914ca23f3334a2547683b74d88e43ac13318fbc0 -- Core; elif [ $V != fixed ]; then python3 -I tmp-ci/fault.py $V; fi
           sed -e 's/stopOnError="true"/stopOnError="false"/' -e 's/stopOnFailure="true"/stopOnFailure="false"/' phpunit.xml > phpunit-all.xml
+      - name: create all tables first
+        run: |
+          cp tmp-ci/WarmTest.php Test/Core/Model/ && vendor/bin/phpunit Test/Core/Model/WarmTest.php; rm Test/Core/Model/WarmTest.php
       - name: tests
         run: vendor/bin/phpunit -c phpunit-all.xml --testdox --filter 'CustomerRisk' Test/Core/Model/ReciboClienteTest.php
       - name: probe
