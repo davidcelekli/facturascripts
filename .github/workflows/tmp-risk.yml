@@ -9,7 +9,7 @@ jobs:
       fail-fast: false
       matrix:
         db: [mysql]
-        variant: [base, fixed]
+        variant: [base, fixed, negrate, byrate, eurocompany, receipts, multiply, orders, notes, invoices, noround, roundeach, totaleuros]
         include:
           - {db: postgresql, variant: base}
           - {db: postgresql, variant: fixed}
