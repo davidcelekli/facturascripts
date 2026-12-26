@@ -12,6 +12,8 @@ final class WarmTest extends TestCase
     public function testWarm(): void
     {
         self::loadCoreModels();
+        self::setDefaultSettings();
+        self::installAccountingPlan();
         $this->assertTrue(true);
     }
 }

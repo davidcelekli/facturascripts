@@ -9,9 +9,7 @@ jobs:
       fail-fast: false
       matrix:
         db: [mysql]
-        variant: [fixed]
-        include:
-          - {db: postgresql, variant: fixed}
+        variant: [base, fixed]
     name: ${{ matrix.variant }} ${{ matrix.db }}
     steps:
       - uses: actions/checkout@v5
@@ -62,17 +60,13 @@ jobs:
       - name: create all tables first
         run: |
           cp tmp-ci/WarmTest.php Test/Core/Model/ && vendor/bin/phpunit Test/Core/Model/WarmTest.php; rm Test/Core/Model/WarmTest.php
-      - name: tests
-        run: vendor/bin/phpunit -c phpunit-all.xml --testdox --filter 'CustomerRisk' Test/Core/Model/ReciboClienteTest.php
-      - name: probe
-        if: always() && (matrix.variant == 'base' || matrix.variant == 'fixed')
+      - name: walk through the screens
         run: |
-          cp tmp-ci/RiskProbeTest.php Test/Core/Model/
-          vendor/bin/phpunit -c phpunit-all.xml Test/Core/Model/RiskProbeTest.php 2>&1 | tee probe.log
-          rm Test/Core/Model/RiskProbeTest.php
-      - name: checks
-        if: always() && (matrix.variant == 'base' || matrix.variant == 'fixed') && matrix.db == 'mysql'
-        run: |
-          vendor/bin/phpcs Core/Lib/CustomerRiskTools.php Test/Core/Model/ReciboClienteTest.php && echo PHPCS_TOUCHED_OK
-          vendor/bin/phpcs -q --report=summary | tail -15 || true
-          vendor/bin/phpstan analyse Core --no-progress --memory-limit=2G || true
+          npm install --no-audit --no-fund --silent || true
+          mkdir -p /tmp/s && cp tmp-ci/walk.cjs /tmp/s && (cd /tmp/s && npm init -y >/dev/null && npm i --silent playwright-core)
+          (PHP_CLI_SERVER_WORKERS=4 php -S localhost:8000 index.php > server.log 2>&1 &)
+          sleep 3
+          node /tmp/s/walk.cjs /tmp/s/${{ matrix.variant }} || (tail -20 server.log; exit 1)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "walk-${{ matrix.variant }}", path: "/tmp/s/*.png"}
